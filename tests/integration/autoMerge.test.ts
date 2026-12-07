@@ -146,10 +146,10 @@ describe('autoMergeWorktree', () => {
     const { main, wt } = setup('stop')
     commitFile(main, 'src/app.ts', 'export const a = 2\nexport const b = 1\n', 'main')
     commitFile(wt, 'src/app.ts', 'export const a = 3\nexport const b = 1\n', 'feat')
-    const cli = fakeCli('stop', 'return file')
+    const cli = fakeCli('stop', 'return c.raw')
     const res = await autoMergeWorktree(deps(cli), main, wt)
     expect(res).toMatchObject({ status: 'stopped', host: main, unresolved: ['src/app.ts'] })
-    expect(res.status === 'stopped' && res.message).toMatch(/left conflict markers in src\/app\.ts/)
+    expect(res.status === 'stopped' && res.message).toMatch(/src\/app\.ts: .*left conflict markers/)
     expect(mergeHead(main)).toBe(true)
     expect(existsSync(wt)).toBe(true)
 

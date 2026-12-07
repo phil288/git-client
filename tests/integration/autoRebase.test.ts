@@ -52,15 +52,7 @@ const tryGit = (dir: string, ...args: string[]) => {
     // conflicts expected
   }
 }
-const OURS_ONLY = `const out = []; let mode = null
-  for (const l of file.split('\\n')) {
-    if (l.startsWith('<<<<<<< ')) mode = 'ours'
-    else if (l.startsWith('||||||| ')) mode = 'base'
-    else if (l === '=======') mode = 'theirs'
-    else if (l.startsWith('>>>>>>> ')) mode = null
-    else if (mode === null || mode === 'ours') out.push(l)
-  }
-  return out.join('\\n')`
+const OURS_ONLY = 'return c.ours'
 
 describe('autoRebase', () => {
   it('rebases through every conflicting step: Markdown keeps both sides, code goes to the AI', async () => {
@@ -103,7 +95,7 @@ describe('autoRebase', () => {
 
   it('stops with the rebase open when a step cannot be resolved, keeping earlier steps', async () => {
     const repo = setup('markers')
-    const res = await autoRebase(deps(fakeAiCli(bin, 'markers', 'return file')), repo, 'main', null)
+    const res = await autoRebase(deps(fakeAiCli(bin, 'markers', 'return c.raw')), repo, 'main', null)
     expect(res).toMatchObject({ status: 'stopped', resolvedSteps: 0, unresolved: ['src/app.ts'] })
     expect(res.reasons[0]).toContain('left conflict markers')
     expect(res.message).toMatch(/Step 1\/3/)

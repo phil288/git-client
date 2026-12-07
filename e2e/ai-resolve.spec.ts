@@ -17,7 +17,7 @@ let work: string
 let fakeCli: string
 test.beforeAll(() => {
   work = realpathSync(mkdtempSync(join(tmpdir(), 'gitclient-e2e-airesolve-')))
-  // Stand-in for the Claude CLI: conflict prompts get both sides kept.
+  // Stand-in for the Claude CLI: conflict prompts get both sides kept, one section per asked conflict.
   fakeCli = join(work, 'fake-claude.cjs')
   writeFileSync(
     fakeCli,
@@ -25,16 +25,21 @@ test.beforeAll(() => {
 process.stdin.on('data', (c) => { s += c })
 process.stdin.on('end', () => {
   const m = /--- BEGIN FILE ---\\n([\\s\\S]*)\\n--- END FILE ---/.exec(s)
+  const asked = (/^Conflicts to resolve: (.*)$/m.exec(s) || ['', ''])[1].split(', ').map(Number)
   const out = []
+  let n = 0
   let mode = null
   for (const l of (m ? m[1] : '').split('\\n')) {
-    if (l.startsWith('<<<<<<< ')) mode = 'ours'
+    const open = /^<<<<<<< .* \\(conflict (\\d+)\\)$/.exec(l)
+    if (open) { n = Number(open[1]); mode = 'ours'; if (asked.includes(n)) out.push('=== RESOLVED ' + n + ' ===') }
+    else if (mode === null) continue
     else if (l.startsWith('||||||| ')) mode = 'base'
     else if (l === '=======') mode = 'theirs'
     else if (l.startsWith('>>>>>>> ')) mode = null
-    else if (mode !== 'base') out.push(l)
+    else if (mode !== 'base' && asked.includes(n)) out.push(l)
   }
-  process.stdout.write(out.join('\\n'))
+  out.push('=== END ===')
+  process.stdout.write(out.join('\\n') + '\\n')
 })
 `
   )
