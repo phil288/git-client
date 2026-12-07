@@ -17,6 +17,20 @@ export function installChannel(): UpdateInfo['channel'] {
 }
 
 /**
+ * The install.sh one-liner that upgrades this install in place. An AppImage
+ * only gets one when install.sh put it there; one the user downloaded
+ * elsewhere would otherwise end up installed a second time.
+ */
+function linuxUpdateCommand(channel: UpdateInfo['channel'], script: string): string | undefined {
+  if (channel === 'linux-deb') return `curl -fsSL ${script} | bash`
+  if (channel === 'linux-user') return `curl -fsSL ${script} | bash -s -- --user`
+  if (channel === 'linux-appimage' && process.env.APPIMAGE?.endsWith('/gitclient-appimage/gitclient.AppImage')) {
+    return `curl -fsSL ${script} | bash -s -- --appimage`
+  }
+  return undefined
+}
+
+/**
  * Latest release tag without the GitHub API (no rate limit): /releases/latest
  * redirects to /releases/tag/<tag>.
  */
@@ -39,8 +53,7 @@ export async function checkForUpdates(): Promise<UpdateInfo> {
     const latest = tag.replace(/^v/, '')
     const available = newerThan(latest, current)
     const script = `https://raw.githubusercontent.com/${slug}/main/install.sh`
-    const updateCommand =
-      channel === 'linux-deb' ? `curl -fsSL ${script} | bash` : channel === 'linux-user' ? `curl -fsSL ${script} | bash -s -- --user` : undefined
+    const updateCommand = linuxUpdateCommand(channel, script)
     return { ...base, latest, available, releaseUrl: `https://github.com/${slug}/releases/tag/${encodeURIComponent(tag)}`, updateCommand }
   } catch (err) {
     return { ...base, error: err instanceof Error ? err.message : String(err) }

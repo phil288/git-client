@@ -66,12 +66,17 @@ curl -fsSL https://raw.githubusercontent.com/phil288/git-client/main/install.sh 
 On Debian/Ubuntu this downloads the `.deb`, verifies its SHA-256 against the release's `SHA256SUMS`,
 and installs it with `apt` (it asks for `sudo` and says why). apt pulls in dependencies (including
 `git`), the menu entry, the `gitclient` command and the Chromium sandbox/AppArmor setup.
+Where the `.deb` can't be used (no `apt`/`dpkg`, or no `sudo`) it installs the AppImage instead:
+verified the same way, stored as `~/.local/share/gitclient-appimage/gitclient.AppImage`, with
+`~/.local/bin/gitclient` and a menu entry. AppImages need FUSE 2 (`libfuse.so.2`); the installer
+warns with the package name per distro when it is missing.
 
 Options (pass after `bash -s --`):
 
 | Option | Env var | Effect |
 | --- | --- | --- |
-| `--user` | | No sudo: installs into `~/.local/share/gitclient`, `~/.local/bin/gitclient` and a menu entry. Default on non-Debian distros. |
+| `--appimage` | | No sudo: installs the AppImage into `~/.local/share/gitclient-appimage`, `~/.local/bin/gitclient` and a menu entry. Default when the `.deb` can't be used. |
+| `--user` | | No sudo: installs the tar.gz into `~/.local/share/gitclient`, `~/.local/bin/gitclient` and a menu entry. |
 | `--version v1.2.0` | `GITCLIENT_VERSION` | Install that release instead of the latest |
 | `--uninstall` | | Remove GitClient (settings in `~/.config/GitClient` are kept) |
 | `--uninstall --purge` | | Also delete settings |
@@ -87,9 +92,10 @@ curl -fsSL https://raw.githubusercontent.com/phil288/git-client/main/install.sh 
 ```bash
 ./install.sh            # .deb from dist/ via apt
 ./install.sh --user     # tar.gz from dist/ into ~/.local
+./install.sh --appimage # AppImage from dist/ into ~/.local
 ```
 
-If `dist/gitclient-linux-x64.{deb,tar.gz}` is missing or older than the sources (`src/`, `build/`,
+If `dist/gitclient-linux-x64.{deb,tar.gz,AppImage}` is missing or older than the sources (`src/`, `build/`,
 `package.json`, lock file, builder/vite config), it builds just that package first
 (`npm ci` if `node_modules` is missing, `npm run build`, `electron-builder`), as your user, never as
 root. `--rebuild` forces a build; `--remote` (or `--version`) downloads a release instead. Local
@@ -130,7 +136,7 @@ $env:GITCLIENT_VERSION = 'v0.1.0'; irm https://raw.githubusercontent.com/phil288
 GitClient checks the latest GitHub release at startup (Settings → General) and from
 Help → Check for Updates. On Windows it downloads and restarts into the new version (one click,
 electron-updater). On Linux it shows the version and a "Copy update command" button with the right
-one-liner (`--user` if that is how it was installed), plus a link to the release page.
+one-liner (`--user` or `--appimage` if that is how it was installed), plus a link to the release page.
 
 ### Manual download
 

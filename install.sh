@@ -5,7 +5,9 @@
 #   curl -fsSL https://raw.githubusercontent.com/phil288/git-client/main/install.sh | bash -s -- --user
 #
 # Options (flag or environment variable):
-#   --user                 Install into ~/.local without sudo (any distro). Default on non-Debian systems.
+#   --appimage             Install the AppImage into ~/.local without sudo. Default when the .deb
+#                          cannot be used (no apt/dpkg, or no sudo).
+#   --user                 Install the tar.gz into ~/.local without sudo (any distro).
 #   --version vX.Y.Z       Install a specific release (GITCLIENT_VERSION). Default: latest.
 #   --uninstall            Remove GitClient (keeps settings unless --purge).
 #   --purge                With --uninstall: also delete settings (~/.config/GitClient).
@@ -41,6 +43,9 @@ main() {
   local APP=gitclient
   local PKG=gitclient
   local USER_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gitclient"
+  # Not inside USER_DIR: install_user swaps that directory wholesale.
+  local APPIMAGE_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/gitclient-appimage"
+  local APPIMAGE_FILE="$APPIMAGE_DIR/gitclient.AppImage"
   local BIN_DIR="$HOME/.local/bin"
   local APPS_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/applications"
   local ICON_DIR="${XDG_DATA_HOME:-$HOME/.local/share}/icons/hicolor/512x512/apps"
@@ -70,9 +75,11 @@ main() {
     cat <<'USAGE'
 GitClient installer for Linux
 
-Usage: install.sh [--user] [--version vX.Y.Z] [--uninstall [--purge]] [--quiet]
+Usage: install.sh [--appimage | --user] [--version vX.Y.Z] [--uninstall [--purge]] [--quiet]
 
-  --user            Install into ~/.local without sudo (default on non-Debian systems)
+  --appimage        Install the AppImage into ~/.local without sudo (default when the .deb
+                    cannot be used: no apt/dpkg, or no sudo)
+  --user            Install the tar.gz into ~/.local without sudo
   --version TAG     Install a specific release instead of the latest (env: GITCLIENT_VERSION)
   --uninstall       Remove GitClient; settings are kept
   --purge           With --uninstall, also delete settings (~/.config/GitClient)
@@ -92,6 +99,7 @@ USAGE
   while [ $# -gt 0 ]; do
     case "$1" in
       --user) mode=user ;;
+      --appimage) mode=appimage ;;
       --version)
         [ $# -ge 2 ] || die "--version needs a value, e.g. --version v1.2.0"
         version="$2"
@@ -254,13 +262,16 @@ USAGE
     case "$1" in
       *.deb) target=deb ;;
       *.tar.gz) target=tar.gz ;;
+      *.AppImage) target=AppImage ;;
       *) die "Cannot build $1 locally." ;;
     esac
     if [ "$(id -u)" -eq 0 ]; then
       die "Refusing to build as root (it would leave root-owned files in $LOCAL_ROOT). Run install.sh as your normal user; it asks for sudo only for apt."
     fi
     local overrides=()
-    if [ "$arch" = arm64 ]; then overrides=(-c.deb.artifactName=gitclient-linux-arm64.deb); fi
+    if [ "$arch" = arm64 ]; then
+      overrides=(-c.deb.artifactName=gitclient-linux-arm64.deb -c.appImage.artifactName=gitclient-linux-arm64.AppImage)
+    fi
     info "Building $1 from this checkout ($2). This can take a few minutes."
     local log="$GITCLIENT_TMP/build.log"
     (
@@ -389,6 +400,108 @@ USAGE
   }
 
   # ---------------------------------------------------------------------------
+  # Shared by the --user and --appimage installs (both live in ~/.local)
+  # ---------------------------------------------------------------------------
+  # ~/.local/bin/gitclient, the menu entry and its icon, pointing at <exe>.
+  integrate_user() { # exe icon-file-or-empty
+    mkdir -p "$BIN_DIR" "$APPS_DIR" "$ICON_DIR"
+    ln -sfn "$1" "$BIN_DIR/$APP"
+    if [ -n "$2" ] && [ -f "$2" ]; then cp "$2" "$ICON_DIR/gitclient.png"; fi
+    cat >"$APPS_DIR/gitclient.desktop" <<EOF
+[Desktop Entry]
+Type=Application
+Name=GitClient
+Comment=Git client with IDE-style Git tooling
+Exec="$1" %U
+Icon=gitclient
+Terminal=false
+Categories=Development;RevisionControl;
+Keywords=git;vcs;version control;
+StartupWMClass=gitclient
+EOF
+    if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true; fi
+    if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q "${ICON_DIR%/512x512/apps}" >/dev/null 2>&1 || true; fi
+  }
+
+  check_bin_on_path() {
+    case ":$PATH:" in
+      *":$BIN_DIR:"*) ;;
+      *) warn "$BIN_DIR is not on your PATH. Add it: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc" ;;
+    esac
+  }
+
+  # The two ~/.local installs share the launcher and menu entry: switching
+  # from one to the other removes the previous one instead of orphaning it.
+  remove_appimage_install() {
+    if [ -d "$APPIMAGE_DIR" ]; then
+      info "Removing the previous AppImage install ($APPIMAGE_DIR)"
+      rm -rf "$APPIMAGE_DIR"
+    fi
+  }
+  remove_tarball_install() {
+    if [ -d "$USER_DIR" ]; then
+      info "Removing the previous --user install ($USER_DIR)"
+      rm -rf "$USER_DIR" "$USER_DIR.old"
+    fi
+  }
+
+  # electron-builder AppImages use the FUSE 2 runtime. Only warn when we can
+  # actually tell it is missing.
+  check_fuse() {
+    local ldconfig=''
+    if command -v ldconfig >/dev/null 2>&1; then ldconfig=ldconfig; elif [ -x /sbin/ldconfig ]; then ldconfig=/sbin/ldconfig; fi
+    [ -n "$ldconfig" ] || return 0
+    if ! "$ldconfig" -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
+      warn "FUSE 2 (libfuse.so.2) was not found; the AppImage needs it to start. Install it with your package manager:"
+      warn "  Debian/Ubuntu 22.04: libfuse2 · Ubuntu 24.04+: libfuse2t64 · Fedora: fuse-libs · Arch: fuse2 · openSUSE: libfuse2"
+    fi
+  }
+
+  # ---------------------------------------------------------------------------
+  # Install: --appimage (into ~/.local; the fallback when the .deb can't be used)
+  # ---------------------------------------------------------------------------
+  install_appimage() {
+    local asset="gitclient-linux-$arch.AppImage" resolved
+    if [ "$source" = local ]; then require_tools cp; else require_tools curl sha256sum; fi
+    GITCLIENT_TMP=$(mktemp -d)
+    local tmp="$GITCLIENT_TMP"
+    if [ "$source" = local ]; then resolved=$(local_version); else resolved=$(resolve_version); fi
+    fetch_package "$asset" "$tmp" "$resolved"
+    chmod 755 "$tmp/$asset"
+
+    # The menu icon lives inside the image. --appimage-extract needs no FUSE;
+    # a failure only costs the icon.
+    local icon=''
+    if (cd "$tmp" && "./$asset" --appimage-extract 'resources/icon.png' >/dev/null 2>&1) &&
+      [ -f "$tmp/squashfs-root/resources/icon.png" ]; then
+      icon="$tmp/squashfs-root/resources/icon.png"
+    fi
+
+    info "Installing into $APPIMAGE_DIR"
+    mkdir -p "$APPIMAGE_DIR"
+    # Rename over the old file: atomic on one filesystem, and a running
+    # GitClient keeps its (unlinked) image until it exits.
+    cp "$tmp/$asset" "$APPIMAGE_FILE.new"
+    mv -f "$APPIMAGE_FILE.new" "$APPIMAGE_FILE"
+    printf '%s\n' "$resolved" >"$APPIMAGE_DIR/.installed-version"
+
+    remove_tarball_install
+    integrate_user "$APPIMAGE_FILE" "$icon"
+
+    ok "GitClient $resolved installed ($APPIMAGE_FILE)"
+    check_git
+    check_bin_on_path
+    check_fuse
+    if sandbox_restricted; then
+      warn "This system restricts unprivileged user namespaces (Ubuntu 23.10+ AppArmor); the AppImage's"
+      warn "Chromium sandbox may then fail to start. If it does, install the .deb instead (run this installer"
+      warn "without --appimage; it needs sudo), or use --user, which prints a fix for its fixed install path."
+    fi
+    printf '\n  Start it from your applications menu, or run: %sgitclient%s  (or: gitclient /path/to/repo)\n' "$c_bold" "$c_reset"
+    printf '  Update later by running this installer again with --appimage.\n'
+  }
+
+  # ---------------------------------------------------------------------------
   # Install: --user (tar.gz into ~/.local)
   # ---------------------------------------------------------------------------
   install_user() {
@@ -400,7 +513,7 @@ USAGE
     fetch_package "$asset" "$tmp" "$resolved"
 
     info "Installing into $USER_DIR"
-    mkdir -p "$tmp/app" "$(dirname "$USER_DIR")" "$BIN_DIR" "$APPS_DIR" "$ICON_DIR"
+    mkdir -p "$tmp/app" "$(dirname "$USER_DIR")"
     tar -xzf "$tmp/$asset" -C "$tmp/app" --strip-components=1 || die "Could not extract $asset."
     [ -x "$tmp/app/$APP" ] || die "Archive does not contain the $APP executable."
     printf '%s\n' "$resolved" >"$tmp/app/.installed-version"
@@ -417,29 +530,12 @@ USAGE
     rm -rf "$USER_DIR.old"
     if [ "$had_setuid" = 1 ]; then warn "The sandbox helper was replaced; re-run the setuid fix below if GitClient fails to start."; fi
 
-    ln -sfn "$USER_DIR/$APP" "$BIN_DIR/$APP"
-    if [ -f "$USER_DIR/resources/icon.png" ]; then cp "$USER_DIR/resources/icon.png" "$ICON_DIR/gitclient.png"; fi
-    cat >"$APPS_DIR/gitclient.desktop" <<EOF
-[Desktop Entry]
-Type=Application
-Name=GitClient
-Comment=Git client with IDE-style Git tooling
-Exec="$USER_DIR/$APP" %U
-Icon=gitclient
-Terminal=false
-Categories=Development;RevisionControl;
-Keywords=git;vcs;version control;
-StartupWMClass=gitclient
-EOF
-    if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true; fi
-    if command -v gtk-update-icon-cache >/dev/null 2>&1; then gtk-update-icon-cache -q "${ICON_DIR%/512x512/apps}" >/dev/null 2>&1 || true; fi
+    remove_appimage_install
+    integrate_user "$USER_DIR/$APP" "$USER_DIR/resources/icon.png"
 
     ok "GitClient $resolved installed in $USER_DIR"
     check_git
-    case ":$PATH:" in
-      *":$BIN_DIR:"*) ;;
-      *) warn "$BIN_DIR is not on your PATH. Add it: echo 'export PATH=\"\$HOME/.local/bin:\$PATH\"' >> ~/.bashrc" ;;
-    esac
+    check_bin_on_path
     if sandbox_restricted; then print_sandbox_fix; fi
     printf '\n  Start it from your applications menu, or run: %sgitclient%s  (or: gitclient /path/to/repo)\n' "$c_bold" "$c_reset"
     printf '  Update later by running this installer again with --user.\n'
@@ -451,8 +547,8 @@ EOF
   uninstall() {
     local removed=0
     if [ "$is_debian" = 1 ] && dpkg-query -W -f='${Status}' "$PKG" 2>/dev/null | grep -q 'install ok installed'; then
-      if [ "$mode" = user ]; then
-        info "Note: the system package is installed too; run --uninstall without --user to remove it."
+      if [ "$mode" = user ] || [ "$mode" = appimage ]; then
+        info "Note: the system package is installed too; run --uninstall without --$mode to remove it."
       else
         if [ "$SUDO" = none ]; then die "Removing the system package needs root, and sudo is not available."; fi
         if [ -n "$SUDO" ]; then info "Removing the system package (sudo is needed to remove a system package)"; fi
@@ -462,9 +558,9 @@ EOF
         removed=1
       fi
     fi
-    if [ -e "$USER_DIR" ] || [ -L "$BIN_DIR/$APP" ] || [ -f "$APPS_DIR/gitclient.desktop" ]; then
+    if [ -e "$USER_DIR" ] || [ -e "$APPIMAGE_DIR" ] || [ -L "$BIN_DIR/$APP" ] || [ -f "$APPS_DIR/gitclient.desktop" ]; then
       info "Removing the user install"
-      rm -rf "$USER_DIR" "$USER_DIR.old"
+      rm -rf "$USER_DIR" "$USER_DIR.old" "$APPIMAGE_DIR"
       if [ -L "$BIN_DIR/$APP" ]; then rm -f "$BIN_DIR/$APP"; fi
       rm -f "$APPS_DIR/gitclient.desktop" "$ICON_DIR/gitclient.png"
       if command -v update-desktop-database >/dev/null 2>&1; then update-desktop-database "$APPS_DIR" >/dev/null 2>&1 || true; fi
@@ -494,16 +590,20 @@ EOF
 
   if [ -z "$mode" ]; then
     if [ "$is_debian" = 0 ]; then
-      info "Not a Debian/Ubuntu system (no apt-get): using a user install in ~/.local."
-      mode=user
+      info "Not a Debian/Ubuntu system (no apt-get): installing the AppImage into ~/.local."
+      mode=appimage
     elif [ "$SUDO" = none ]; then
-      info "sudo is not available: using a user install in ~/.local."
-      mode=user
+      info "sudo is not available: installing the AppImage into ~/.local."
+      mode=appimage
     else
       mode=deb
     fi
   fi
-  if [ "$mode" = deb ]; then install_deb; else install_user; fi
+  case "$mode" in
+    deb) install_deb ;;
+    appimage) install_appimage ;;
+    *) install_user ;;
+  esac
 }
 
 main "$@"
