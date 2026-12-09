@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, normalize } from 'node:path'
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, session, shell } from 'electron'
 import {
   DEFAULT_SETTINGS,
@@ -290,6 +290,14 @@ async function main(): Promise<void> {
 
   handle('shell:openInFileManager', async (_e, path) => {
     const err = await shell.openPath(assert.nonEmptyString(path, 'path'))
+    if (err) throw new AppError(err, 'UNKNOWN')
+  })
+  handle('shell:showInFolder', async (_e, path) => {
+    // Deleted files can't be highlighted: open the closest folder that still exists instead.
+    let p = normalize(assert.nonEmptyString(path, 'path')) // Explorer wants native separators
+    if (existsSync(p)) return shell.showItemInFolder(p)
+    while (!existsSync(p) && dirname(p) !== p) p = dirname(p)
+    const err = await shell.openPath(p)
     if (err) throw new AppError(err, 'UNKNOWN')
   })
   handle('shell:openInTerminal', (_e, path) => openInTerminal(getSettings().terminalCommand, assert.nonEmptyString(path, 'path')))

@@ -120,6 +120,7 @@ export interface IpcInvokeMap {
   'dialog:pickFolder': [[title: string, defaultPath?: string], string | null]
 
   'shell:openInFileManager': [[path: string], void]
+  'shell:showInFolder': [[path: string], void]
   'shell:openInTerminal': [[path: string], void]
   'shell:openInEditor': [[path: string], void]
   'shell:copyText': [[text: string], void]
@@ -350,6 +351,7 @@ const invokeChannelRecord = {
   'settings:update': true,
   'dialog:pickFolder': true,
   'shell:openInFileManager': true,
+  'shell:showInFolder': true,
   'shell:openInTerminal': true,
   'shell:openInEditor': true,
   'shell:copyText': true,

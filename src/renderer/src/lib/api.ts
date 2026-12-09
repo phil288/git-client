@@ -231,6 +231,7 @@ export const api = {
   },
   shell: {
     openInFileManager: (path: string) => call('shell:openInFileManager', path),
+    showInFolder: (path: string) => call('shell:showInFolder', path),
     openInTerminal: (path: string) => call('shell:openInTerminal', path),
     openInEditor: (path: string) => call('shell:openInEditor', path),
     copyText: (text: string) => call('shell:copyText', text),
