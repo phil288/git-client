@@ -61,3 +61,4 @@ Decision records per task (not a changelog). Copy [`_TEMPLATE.md`](_TEMPLATE.md)
 | 2026-11-05 | [Remove a worktree with sudo after "Permission denied"](2026-11-05-worktree-remove-sudo.md) | done |
 | 2026-12-07 | [install.sh: AppImage fallback when the .deb can't be used](2026-12-07-install-appimage-fallback.md) | done |
 | 2026-12-07 | [AI merge that survives many conflicts: one answer per conflict](2026-12-07-ai-merge-per-conflict-answers.md) | done |
+| 2026-12-09 | [Fix Dependabot alerts (tar, dompurify, cross-spawn, minimatch)](2026-12-09-dependabot-alerts.md) | done |
