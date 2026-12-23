@@ -223,16 +223,32 @@ describe('resolveConflictsAuto', () => {
 
     it('resolves them a few at a time and reports them in conflict order', async () => {
       const { repo, files } = filesSetup('files', 8)
-      // Later files answer first: the result must not depend on arrival order.
-      const cli = fakeAiCli(bin, 'files', "await new Promise((r) => setTimeout(r, /f0[0-2]/.test(prompt) ? 400 : 0)); return [...c.ours, ...c.theirs]")
-      const started = Date.now()
+      // The first three requests wait until all three have started, so they only succeed when
+      // sent in parallel (a wall-clock bound was flaky on slow Windows runners). They then
+      // answer in reverse order: the result must not depend on arrival order.
+      const started = join(bin, 'files-started')
+      const cli = fakeAiCli(
+        bin,
+        'files',
+        `const slow = /src\\/f0([0-2])\\.ts/.exec(prompt)?.[1]
+        if (slow !== undefined) {
+          const fs = await import('node:fs')
+          fs.mkdirSync(${JSON.stringify(started)}, { recursive: true })
+          fs.writeFileSync(${JSON.stringify(started)} + '/' + slow, '')
+          const deadline = Date.now() + 6000
+          while (fs.readdirSync(${JSON.stringify(started)}).length < 3) {
+            if (Date.now() > deadline) return ['requests were not sent in parallel']
+            await new Promise((r) => setTimeout(r, 20))
+          }
+          await new Promise((r) => setTimeout(r, (2 - Number(slow)) * 100))
+        }
+        return [...c.ours, ...c.theirs]`
+      )
       const res = await resolveConflictsAuto(deps(cli), repo)
       expect(res).toEqual({ unionResolved: [], aiResolved: files, regenerated: [], unresolved: [], reasons: [] })
       expect(unmerged(repo)).toBe('')
       for (const f of files) expect(read(repo, f)).toBe("export const v = 'main'\nexport const v = 'feat'\n")
       expect(prompts(cli)).toHaveLength(8)
-      // Three slow files in a row would take 1.2 s one at a time.
-      expect(Date.now() - started).toBeLessThan(3 * 400 + 2000)
     })
 
     it('tries a failed request once more', async () => {

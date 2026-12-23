@@ -112,3 +112,42 @@ jobs:
             exit 1
           }
           Write-Host 'PSScriptAnalyzer: no errors'
+
+  # Same Linux checks on your own runner. Opt-in through the repository variable
+  # SELF_HOSTED_CI=true (Settings → Secrets and variables → Actions → Variables):
+  # without a registered runner the job would sit queued and keep CI pending.
+  # Pushes only, never pull_request: this repository is public, and a fork's PR
+  # must not run code on your machine.
+  # Runner prerequisites: git 2.30+, xvfb-run and openbox (e2e), the libraries
+  # Electron needs (libnss3, libgtk-3-0, libasound2 …). Node comes from setup-node.
+  self-hosted:
+    name: Self-hosted Linux (typecheck, lint, tests, e2e)
+    if: vars.SELF_HOSTED_CI == 'true' && github.event_name == 'push'
+    runs-on: [self-hosted, linux]
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/setup-node@v7
+        with:
+          node-version: 22
+          cache: npm
+
+      - run: npm ci
+      - run: npm run typecheck
+      - run: npm run lint
+      - run: npm test
+
+      - name: End-to-end tests
+        run: xvfb-run -a bash -c 'openbox & npm run test:e2e'
+        env:
+          E2E_NO_SANDBOX: '1'
+
+      - name: Upload Playwright traces
+        if: failure()
+        uses: actions/upload-artifact@v7
+        with:
+          name: playwright-test-results-self-hosted
+          path: test-results/
+          if-no-files-found: ignore
+          retention-days: 7
