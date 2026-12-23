@@ -8,6 +8,7 @@ import { showBlame, showFileHistory } from '@/lib/views'
 import { useState } from 'react'
 import { ContextMenu, ContextMenuContent, ContextMenuItem, ContextMenuTrigger } from '@/components/ui/context-menu'
 import { FileTree } from '../common/FileTree'
+import { joinPath } from '../changes/ChangesView'
 
 export interface OpenFileRequest {
   change: FileChange
@@ -40,7 +41,7 @@ function Person({ label, name, email, time }: { label: string; name: string; ema
 }
 
 /** Commit details: message, people, parents, containing refs and changed files. */
-function FileMenu({ file, rev, children }: { file: FileChange | null; rev: string; children: React.ReactNode }) {
+function FileMenu({ root, file, rev, children }: { root: string; file: FileChange | null; rev: string; children: React.ReactNode }) {
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>{children}</ContextMenuTrigger>
@@ -48,6 +49,9 @@ function FileMenu({ file, rev, children }: { file: FileChange | null; rev: strin
         <ContextMenuContent>
           <ContextMenuItem onSelect={() => showFileHistory(file.path)}>Show History</ContextMenuItem>
           {file.status !== 'D' && <ContextMenuItem onSelect={() => showBlame(file.path, rev)}>Annotate This Revision</ContextMenuItem>}
+          <ContextMenuItem onSelect={() => run(() => api.shell.revealInFolder(joinPath(root, file.path)), 'Could not open file location')}>
+            Open File Location
+          </ContextMenuItem>
           <ContextMenuItem onSelect={() => run(() => api.shell.copyText(file.path))}>Copy Path</ContextMenuItem>
         </ContextMenuContent>
       )}
@@ -164,7 +168,7 @@ export function CommitDetailsPanel({ root, commits, selectedPath, onOpenFile, on
         {details.isError && <div className="p-3 text-danger">{details.error.message}</div>}
         {d && d.files.length === 0 && <div className="p-3 text-muted">No changes (empty commit)</div>}
         {d && (
-          <FileMenu file={menuFile} rev={single.hash}>
+          <FileMenu root={root} file={menuFile} rev={single.hash}>
             <div>
               <FileTree
                 files={d.files}

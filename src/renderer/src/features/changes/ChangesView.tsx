@@ -329,6 +329,9 @@ export function ChangesView({ tab }: { tab: TabRef }) {
                 <span key={i}>{render(root, menuFile)}</span>
               ))}
               <ContextMenuItem onSelect={() => run(() => api.shell.openInEditor(joinPath(root, menuFile.path)))}>Open in Editor</ContextMenuItem>
+              <ContextMenuItem data-testid="menu-reveal-file" onSelect={() => run(() => api.shell.revealInFolder(joinPath(root, menuFile.path)), 'Could not open file location')}>
+                Open File Location
+              </ContextMenuItem>
               <ContextMenuItem onSelect={() => run(() => api.shell.copyText(menuFile.path))}>Copy Path</ContextMenuItem>
             </ContextMenuContent>
           )}

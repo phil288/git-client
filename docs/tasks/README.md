@@ -59,3 +59,4 @@ Decision records per task (not a changelog). Copy [`_TEMPLATE.md`](_TEMPLATE.md)
 | 2026-11-03 | [Regenerate conflicted lockfiles instead of asking the AI](2026-11-03-regenerate-lockfiles-on-conflict.md) | done |
 | 2026-11-03 | [Fix flaky AI temp-dir test on CI](2026-11-03-ci-flaky-ai-temp-dir-test.md) | done |
 | 2026-11-05 | [Remove a worktree with sudo after "Permission denied"](2026-11-05-worktree-remove-sudo.md) | done |
+| 2026-12-23 | ["Open File Location" in file context menus](2026-12-23-open-file-location.md) | done |

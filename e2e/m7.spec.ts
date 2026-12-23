@@ -46,6 +46,7 @@ test('stash and pop from the Stashes view; history and annotate of a file', asyn
   // History + annotate from the Commit view's context menu.
   await page.getByTestId('stripe-commit').click()
   await page.getByTestId('changes-tree').getByTestId('file-row').filter({ hasText: 'a.txt' }).click({ button: 'right' })
+  await expect(page.getByTestId('menu-reveal-file')).toHaveText('Open File Location')
   await page.getByText('Show History').click()
   await expect(page.getByTestId('file-history')).toContainText('second')
   await expect(page.getByTestId('file-history')).toContainText('first')

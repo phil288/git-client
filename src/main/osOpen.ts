@@ -136,3 +136,29 @@ export async function openInTerminal(configured: string, path: string): Promise<
   }
   throw new AppError('No terminal emulator found. Set one in Settings → Terminal command.', 'INVALID_ARGUMENT')
 }
+
+/**
+ * What to show for "Open File Location": the item itself when it exists (the file
+ * manager selects it), else the nearest existing ancestor folder — a deleted file
+ * in the changes list or a commit still has a meaningful location.
+ */
+export function revealTarget(path: string): { kind: 'item' | 'folder'; path: string } {
+  if (!isAbsolute(path)) throw new AppError('Path must be absolute', 'INVALID_ARGUMENT')
+  if (exists(path)) return { kind: 'item', path }
+  let dir = dirname(path)
+  while (!exists(dir)) {
+    const up = dirname(dir)
+    if (up === dir) throw new AppError(`No existing folder for ${path}`, 'PATH_MISSING')
+    dir = up
+  }
+  return { kind: 'folder', path: dir }
+}
+
+function exists(p: string): boolean {
+  try {
+    statSync(p)
+    return true
+  } catch {
+    return false
+  }
+}

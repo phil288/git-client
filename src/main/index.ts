@@ -31,7 +31,7 @@ import { GitRunner } from './git/runner'
 import { assert, createRegistry, send } from './ipcRegistry'
 import { buildMenu } from './menu'
 import { OperationManager } from './operations'
-import { openInEditor, openInTerminal } from './osOpen'
+import { openInEditor, openInTerminal, revealTarget } from './osOpen'
 import { normalizeRepoPath, pathKey } from './paths'
 import { RecentsService } from './repos/RecentsService'
 import { scanForRepos } from './repos/scan'
@@ -290,6 +290,12 @@ async function main(): Promise<void> {
 
   handle('shell:openInFileManager', async (_e, path) => {
     const err = await shell.openPath(assert.nonEmptyString(path, 'path'))
+    if (err) throw new AppError(err, 'UNKNOWN')
+  })
+  handle('shell:revealInFolder', async (_e, path) => {
+    const target = revealTarget(assert.nonEmptyString(path, 'path'))
+    if (target.kind === 'item') return shell.showItemInFolder(target.path)
+    const err = await shell.openPath(target.path)
     if (err) throw new AppError(err, 'UNKNOWN')
   })
   handle('shell:openInTerminal', (_e, path) => openInTerminal(getSettings().terminalCommand, assert.nonEmptyString(path, 'path')))
