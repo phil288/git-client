@@ -99,7 +99,7 @@ describe('resolveConflictsAuto', () => {
   it('keeps the conflict when the AI answer still has markers', async () => {
     const repo = setup('markers')
     tryGit(repo, 'merge', 'feat')
-    const cli = fakeAiCli(bin, 'markers', 'return file')
+    const cli = fakeAiCli(bin, 'markers', 'return c.raw')
     const res = await resolveConflictsAuto(deps(cli), repo)
     expect(res.unionResolved).toEqual(['docs/notes.md'])
     expect(res.unresolved).toEqual(['src/app.ts'])
@@ -113,6 +113,148 @@ describe('resolveConflictsAuto', () => {
     const ac = new AbortController()
     ac.abort()
     await expect(resolveConflictsAuto(deps(fakeAiCli(bin, 'cancel')), repo, { signal: ac.signal })).rejects.toSatisfy((e) => e instanceof AppError && e.code === 'CANCELLED')
+  })
+
+  describe('many conflicts', () => {
+    const section = (i: number, v: string) => `// section ${i}\nexport const v${i} = ${v}\n\n`
+    const body = (n: number, v: string) => Array.from({ length: n }, (_, i) => section(i, v)).join('')
+    /** Repo where main and feat change the same line of each of `n` sections of src/big.ts (n conflicts). */
+    function bigSetup(name: string, n: number): string {
+      const repo = initRepo(join(root, name))
+      git(repo, 'branch', '-M', 'main')
+      commitFile(repo, 'src/big.ts', body(n, '0'), 'feat: big')
+      git(repo, 'checkout', '-q', '-b', 'feat')
+      commitFile(repo, 'src/big.ts', body(n, "'feat'"), 'feat: big on feat')
+      git(repo, 'checkout', '-q', 'main')
+      commitFile(repo, 'src/big.ts', body(n, "'main'"), 'fix: big on main')
+      tryGit(repo, 'merge', 'feat')
+      return repo
+    }
+    const both = (n: number) => Array.from({ length: n }, (_, i) => `// section ${i}\nexport const v${i} = 'main'\nexport const v${i} = 'feat'\n\n`).join('')
+
+    it('asks for the conflicts of one file in bounded requests and splices the answers into the merge', async () => {
+      const repo = bigSetup('big', 60)
+      const cli = fakeAiCli(bin, 'big')
+      const messages: string[] = []
+      const res = await resolveConflictsAuto(deps(cli), repo, { progress: (m) => messages.push(m) })
+      expect(res).toMatchObject({ aiResolved: ['src/big.ts'], unresolved: [] })
+      expect(read(repo, 'src/big.ts')).toBe(both(60))
+      expect(unmerged(repo)).toBe('')
+      const asked = prompts(cli)
+      expect(asked).toHaveLength(2)
+      expect(asked[0]).toContain(`Conflicts to resolve: ${Array.from({ length: 40 }, (_, i) => i + 1).join(', ')}\n`)
+      expect(asked[0]).toContain('<<<<<<< main (conflict 60)')
+      // The second request sees what the first one decided.
+      expect(asked[1]).toContain(`Conflicts to resolve: ${Array.from({ length: 20 }, (_, i) => i + 41).join(', ')}\n`)
+      expect(asked[1]).not.toContain('(conflict 40)')
+      expect(asked[1]).toContain("export const v0 = 'main'\nexport const v0 = 'feat'\n")
+      expect(messages).toContain('Resolving src/big.ts (1/1), conflicts 41–60 of 60…')
+    })
+
+    it('never takes text outside the conflicts from the answer', async () => {
+      const repo = bigSetup('outside', 3)
+      // A CLI that also "improves" the rest of the file in a preamble and after the end line.
+      const cli = fakeAiCli(bin, 'outside', undefined, undefined, "return '// rewritten header\\n' + text + '// trailing notes\\n'")
+      const res = await resolveConflictsAuto(deps(cli), repo)
+      expect(res.aiResolved).toEqual(['src/big.ts'])
+      expect(read(repo, 'src/big.ts')).toBe(both(3))
+    })
+
+    it('asks again for the conflicts a cut-off answer did not cover', async () => {
+      const repo = bigSetup('cutoff', 3)
+      // First answer: section 1 complete, section 2 cut in the middle, no end line.
+      const cli = fakeAiCli(bin, 'cutoff', undefined, undefined, "return call === 1 ? text.split('\\n').slice(0, 5).join('\\n') : text")
+      const res = await resolveConflictsAuto(deps(cli), repo)
+      expect(res).toMatchObject({ aiResolved: ['src/big.ts'], unresolved: [] })
+      expect(read(repo, 'src/big.ts')).toBe(both(3))
+      const asked = prompts(cli)
+      expect(asked).toHaveLength(2)
+      expect(asked[1]).toContain('Conflicts to resolve: 2, 3\n')
+    })
+
+    it('keeps the conflict when the answer stays incomplete, instead of saving part of it', async () => {
+      const repo = bigSetup('cutoff-twice', 3)
+      const cli = fakeAiCli(bin, 'cutoff-twice', undefined, undefined, "return text.split('\\n').slice(0, 2).join('\\n')")
+      const res = await resolveConflictsAuto(deps(cli), repo)
+      expect(res.unresolved).toEqual(['src/big.ts'])
+      expect(res.reasons[0]).toMatch(/src\/big\.ts: Claude Code gave no usable answer for conflict 1 of 3: the answer was cut off \(and 2 more\)/)
+      expect(unmerged(repo)).toBe('src/big.ts')
+      expect(read(repo, 'src/big.ts')).toContain('<<<<<<<')
+      expect(prompts(cli)).toHaveLength(2)
+    })
+
+    it('leaves a conflict that is too large for one answer to the user, without asking', async () => {
+      const repo = initRepo(join(root, 'huge'))
+      git(repo, 'branch', '-M', 'main')
+      const lines = (tag: string) => Array.from({ length: 1500 }, (_, i) => `export const ${tag}${i} = '${tag} line ${i}'`).join('\n') + '\n'
+      commitFile(repo, 'README.md', '# x\n', 'docs')
+      git(repo, 'checkout', '-q', '-b', 'feat')
+      commitFile(repo, 'src/gen.ts', lines('feat'), 'feat: gen on feat')
+      git(repo, 'checkout', '-q', 'main')
+      commitFile(repo, 'src/gen.ts', lines('main'), 'feat: gen on main')
+      tryGit(repo, 'merge', 'feat')
+      const cli = fakeAiCli(bin, 'huge')
+      const res = await resolveConflictsAuto(deps(cli), repo)
+      expect(res.unresolved).toEqual(['src/gen.ts'])
+      expect(res.reasons[0]).toMatch(/src\/gen\.ts: conflict 1 of 1 is too large for AI resolution \(\d+ KB on both sides\)/)
+      expect(prompts(cli)).toHaveLength(0)
+    })
+  })
+
+  describe('many files', () => {
+    /** Repo where main and feat both change `n` source files. */
+    function filesSetup(name: string, n: number): { repo: string; files: string[] } {
+      const repo = initRepo(join(root, name))
+      git(repo, 'branch', '-M', 'main')
+      const files = Array.from({ length: n }, (_, i) => `src/f${String(i).padStart(2, '0')}.ts`)
+      const commitAll = (v: string, message: string) => {
+        for (const f of files) write(repo, f, `export const v = ${v}\n`)
+        git(repo, 'add', '-A')
+        git(repo, 'commit', '-q', '-m', message)
+      }
+      commitAll('0', 'feat: files')
+      git(repo, 'checkout', '-q', '-b', 'feat')
+      commitAll("'feat'", 'feat: files on feat')
+      git(repo, 'checkout', '-q', 'main')
+      commitAll("'main'", 'fix: files on main')
+      tryGit(repo, 'merge', 'feat')
+      return { repo, files }
+    }
+
+    it('resolves them a few at a time and reports them in conflict order', async () => {
+      const { repo, files } = filesSetup('files', 8)
+      // Later files answer first: the result must not depend on arrival order.
+      const cli = fakeAiCli(bin, 'files', "await new Promise((r) => setTimeout(r, /f0[0-2]/.test(prompt) ? 400 : 0)); return [...c.ours, ...c.theirs]")
+      const started = Date.now()
+      const res = await resolveConflictsAuto(deps(cli), repo)
+      expect(res).toEqual({ unionResolved: [], aiResolved: files, regenerated: [], unresolved: [], reasons: [] })
+      expect(unmerged(repo)).toBe('')
+      for (const f of files) expect(read(repo, f)).toBe("export const v = 'main'\nexport const v = 'feat'\n")
+      expect(prompts(cli)).toHaveLength(8)
+      // Three slow files in a row would take 1.2 s one at a time.
+      expect(Date.now() - started).toBeLessThan(3 * 400 + 2000)
+    })
+
+    it('tries a failed request once more', async () => {
+      const { repo, files } = filesSetup('retry', 1)
+      const cli = fakeAiCli(bin, 'retry', "if (call === 1) { console.error('529 overloaded'); process.exit(1) } return [...c.ours, ...c.theirs]")
+      const res = await resolveConflictsAuto(deps(cli), repo)
+      expect(res).toMatchObject({ aiResolved: files, unresolved: [] })
+      expect(prompts(cli)).toHaveLength(2)
+    })
+
+    it('stops asking when the CLI itself keeps failing, and says so once', async () => {
+      const { repo, files } = filesSetup('down', 10)
+      const cli = fakeAiCli(bin, 'down', "console.error('usage limit reached'); process.exit(1)")
+      const res = await resolveConflictsAuto(deps(cli), repo)
+      expect(res.aiResolved).toEqual([])
+      expect(res.unresolved).toEqual(files)
+      expect(res.reasons.filter((r) => r.includes('usage limit reached')).length).toBeGreaterThanOrEqual(2)
+      expect(res.reasons[res.reasons.length - 1]).toMatch(/^\d more files? not tried: Claude Code failed 2 times in a row$/)
+      // Far fewer than 10 files x 2 attempts.
+      expect(prompts(cli).length).toBeLessThanOrEqual(10)
+      expect(unmerged(repo).split('\n')).toEqual(files)
+    })
   })
 
   describe('lockfiles', () => {

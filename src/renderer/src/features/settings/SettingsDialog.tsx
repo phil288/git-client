@@ -267,11 +267,11 @@ export function SettingsDialog() {
               />
             </Row>
           )}
-          <Row label="AI conflict prompt" help="Instructions sent before the file with conflict markers and both branches' recent commits, which are always appended.">
+          <Row label="AI conflict prompt" help="How to decide each conflict. The answer format (one section per conflict), the file with conflict markers and both branches' recent commits are always appended.">
             <AiInstructionsInput
               value={s.aiMergeInstructions}
               onSave={(text) => set('aiMergeInstructions', text)}
-              placeholder="Built-in instructions (keep both sides' intent, output only the resolved file)"
+              placeholder="Built-in instructions (keep both sides' intent, stay consistent with the file)"
               defaultText={defaultMergeInstructions}
               testId="ai-merge-instructions"
             />

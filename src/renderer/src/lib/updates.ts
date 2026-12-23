@@ -7,7 +7,7 @@ import { newId } from './utils'
 /**
  * Checks GitHub for a newer release. Windows: one-click download + restart
  * (electron-updater). Linux: dialog with the matching update command
- * (.deb vs --user install) and the release page.
+ * (.deb, --user or --appimage install) and the release page.
  */
 export async function checkForUpdatesFlow(manual: boolean): Promise<void> {
   try {

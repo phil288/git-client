@@ -1,6 +1,6 @@
 import { spawnSync } from 'node:child_process'
 import { createHash } from 'node:crypto'
-import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, utimesSync, writeFileSync } from 'node:fs'
+import { chmodSync, copyFileSync, existsSync, lstatSync, mkdirSync, readFileSync, readlinkSync, rmSync, symlinkSync, utimesSync, writeFileSync } from 'node:fs'
 import { arch, platform } from 'node:os'
 import { join, resolve } from 'node:path'
 import { pathToFileURL } from 'node:url'
@@ -115,6 +115,112 @@ describe.runIf(run)('install.sh --user (against a fake file:// release)', () => 
     expect(install('--bogus').code).toBe(1)
     expect(install('--purge').code).toBe(1)
     expect(install('--help').out).toContain('Usage: install.sh')
+  })
+})
+
+describe.runIf(run)('install.sh --appimage (the fallback when the .deb cannot be used)', () => {
+  const root = tempDir('gitclient-install-appimage-')
+  const releases = join(root, 'releases')
+  const home = join(root, 'home')
+  const APPIMAGE = 'gitclient-linux-x64.AppImage'
+  const share = join(home, '.local', 'share')
+  const imageDir = join(share, 'gitclient-appimage')
+  const image = join(imageDir, 'gitclient.AppImage')
+  const link = join(home, '.local', 'bin', 'gitclient')
+
+  /** A shell script standing in for the AppImage; it supports --appimage-extract like the real runtime. */
+  function makeRelease(tag: string): void {
+    const out = join(releases, 'download', tag)
+    mkdirSync(out, { recursive: true })
+    const body = [
+      '#!/bin/sh',
+      'if [ "$1" = --appimage-extract ]; then mkdir -p squashfs-root/resources && echo png > squashfs-root/resources/icon.png; exit 0; fi',
+      `echo appimage ${tag}`,
+      ''
+    ].join('\n')
+    writeFileSync(join(out, APPIMAGE), body)
+    const hash = createHash('sha256').update(body).digest('hex')
+    writeFileSync(join(out, 'SHA256SUMS'), `${'f'.repeat(64)}  gitclient-linux-x64.deb\n${hash}  ${APPIMAGE}\n`)
+  }
+
+  /**
+   * PATH with only the tools install.sh needs, so apt-get/dpkg (and sudo)
+   * are absent even on a Debian test machine.
+   */
+  function minimalPath(): string {
+    const dir = join(root, 'minbin')
+    mkdirSync(dir, { recursive: true })
+    const tools = ['bash', 'sh', 'curl', 'sha256sum', 'awk', 'mktemp', 'cp', 'mv', 'chmod', 'mkdir', 'ln', 'cat', 'rm', 'grep', 'sed', 'id', 'uname', 'dirname', 'find', 'head', 'env']
+    for (const t of tools) {
+      const p = spawnSync('bash', ['-c', `command -v ${t}`], { encoding: 'utf8' }).stdout.trim()
+      if (p && !existsSync(join(dir, t))) symlinkSync(p, join(dir, t))
+    }
+    return dir
+  }
+
+  function install(args: string[], path = process.env.PATH ?? '/usr/bin:/bin') {
+    const r = spawnSync('bash', [SCRIPT, ...args], {
+      encoding: 'utf8',
+      env: { PATH: path, HOME: home, NO_COLOR: '1', GITCLIENT_RELEASES_URL: pathToFileURL(releases).toString() }
+    })
+    return { code: r.status, out: r.stdout + r.stderr }
+  }
+
+  beforeAll(() => {
+    mkdirSync(home, { recursive: true })
+    makeRelease('v0.1.0')
+    makeRelease('v0.2.0')
+  })
+
+  it('is the default without apt-get: verified AppImage, launcher, menu entry and icon', () => {
+    const r = install(['--version', 'v0.1.0'], minimalPath())
+    expect(r.code, r.out).toBe(0)
+    expect(r.out).toContain('Not a Debian/Ubuntu system')
+    expect(r.out).toContain('Checksum verified')
+    expect(r.out).toContain('GitClient v0.1.0 installed')
+    expect(readFileSync(join(imageDir, '.installed-version'), 'utf8').trim()).toBe('v0.1.0')
+    expect(lstatSync(link).isSymbolicLink()).toBe(true)
+    expect(readlinkSync(link)).toBe(image)
+    expect(spawnSync(link, { encoding: 'utf8' }).stdout.trim()).toBe('appimage v0.1.0')
+    const desktop = readFileSync(join(share, 'applications', 'gitclient.desktop'), 'utf8')
+    expect(desktop).toContain(`Exec="${image}" %U`)
+    expect(readFileSync(join(share, 'icons', 'hicolor', '512x512', 'apps', 'gitclient.png'), 'utf8').trim()).toBe('png')
+  })
+
+  it('upgrades in place with --appimage', () => {
+    const r = install(['--appimage', '--version', 'v0.2.0'])
+    expect(r.code, r.out).toBe(0)
+    expect(spawnSync(link, { encoding: 'utf8' }).stdout.trim()).toBe('appimage v0.2.0')
+    expect(existsSync(`${image}.new`)).toBe(false)
+  })
+
+  it('switching to --user and back removes the other ~/.local install', () => {
+    const stage = join(root, 'stage', 'gitclient-0.2.0')
+    mkdirSync(stage, { recursive: true })
+    writeFileSync(join(stage, 'gitclient'), '#!/bin/sh\necho tarball\n')
+    chmodSync(join(stage, 'gitclient'), 0o755)
+    const out = join(releases, 'download', 'v0.2.0')
+    expect(spawnSync('tar', ['-czf', join(out, ASSET), '-C', join(root, 'stage'), 'gitclient-0.2.0']).status).toBe(0)
+    const sums = readFileSync(join(out, 'SHA256SUMS'), 'utf8')
+    writeFileSync(join(out, 'SHA256SUMS'), `${sums}${createHash('sha256').update(readFileSync(join(out, ASSET))).digest('hex')}  ${ASSET}\n`)
+
+    let r = install(['--user', '--version', 'v0.2.0'])
+    expect(r.code, r.out).toBe(0)
+    expect(existsSync(imageDir)).toBe(false)
+    expect(spawnSync(link, { encoding: 'utf8' }).stdout.trim()).toBe('tarball')
+
+    r = install(['--appimage', '--version', 'v0.2.0'])
+    expect(r.code, r.out).toBe(0)
+    expect(existsSync(join(share, 'gitclient'))).toBe(false)
+    expect(spawnSync(link, { encoding: 'utf8' }).stdout.trim()).toBe('appimage v0.2.0')
+  })
+
+  it('uninstalls the AppImage install', () => {
+    const r = install(['--uninstall', '--appimage'])
+    expect(r.code, r.out).toBe(0)
+    expect(existsSync(imageDir)).toBe(false)
+    expect(existsSync(link)).toBe(false)
+    expect(existsSync(join(share, 'applications', 'gitclient.desktop'))).toBe(false)
   })
 })
 

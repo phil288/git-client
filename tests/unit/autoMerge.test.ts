@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest'
-import { AUTO_MERGE_STEPS, autoMergePercent, autoMergeStepOf, cleanMergeAnswer, hasMergeMarkers, isMarkdownPath } from '../../src/shared/autoMerge'
+import { AUTO_MERGE_STEPS, autoMergePercent, autoMergeStepOf, hasMergeMarkers, isMarkdownPath } from '../../src/shared/autoMerge'
 import { unionMerge } from '../../src/shared/mergeModel'
 import { buildMergePrompt } from '../../src/main/ai/resolveConflict'
 
@@ -30,16 +30,7 @@ describe('isMarkdownPath', () => {
   })
 })
 
-describe('cleanMergeAnswer / hasMergeMarkers', () => {
-  it('strips one wrapping fence and surrounding blank lines', () => {
-    expect(cleanMergeAnswer('\n```ts\r\nconst a = 1\r\n\r\nconst b = 2\r\n```\n\n')).toBe('const a = 1\n\nconst b = 2')
-    expect(cleanMergeAnswer('plain\ntext\n')).toBe('plain\ntext')
-  })
-
-  it('keeps fences that are part of the file', () => {
-    expect(cleanMergeAnswer('# Doc\n```\ncode\n```\nafter')).toBe('# Doc\n```\ncode\n```\nafter')
-  })
-
+describe('hasMergeMarkers', () => {
   it('detects every diff3 marker, not look-alikes', () => {
     expect(hasMergeMarkers('a\n<<<<<<< main\nb')).toBe(true)
     expect(hasMergeMarkers('a\n||||||| base\nb')).toBe(true)
@@ -57,7 +48,7 @@ describe('step progress', () => {
 })
 
 describe('buildMergePrompt', () => {
-  const input = { path: 'src/a.ts', oursLabel: 'main', theirsLabel: 'feat', oursSubjects: ['fix: x'], theirsSubjects: ['feat: y'], marked: '<<<<<<< main\n1\n=======\n2\n>>>>>>> feat\n' }
+  const input = { path: 'src/a.ts', oursLabel: 'main', theirsLabel: 'feat', oursSubjects: ['fix: x'], theirsSubjects: ['feat: y'], marked: '<<<<<<< main (conflict 1)\n1\n=======\n2\n>>>>>>> feat\n', conflicts: [1, 2] }
 
   it('puts the instructions and data guard first, then labels, intent and the file', () => {
     const p = buildMergePrompt(input)
@@ -66,13 +57,18 @@ describe('buildMergePrompt', () => {
     expect(p).toContain('File: src/a.ts')
     expect(p).toContain('Recent commits on main:\n- fix: x')
     expect(p).toContain('Recent commits on feat:\n- feat: y')
+    expect(p).toContain('Conflicts to resolve: 1, 2')
+    expect(p).toContain('`=== RESOLVED N ===`')
     expect(p.indexOf('--- BEGIN FILE ---')).toBeLessThan(p.indexOf('<<<<<<< main'))
   })
 
-  it('custom instructions replace the default block but not the data guard', () => {
-    const p = buildMergePrompt({ ...input, instructions: 'Prefer feat.' })
+  it('custom instructions replace the default block but not the answer format or the data guard', () => {
+    const p = buildMergePrompt({ ...input, instructions: 'Prefer feat. Output ONLY the complete resolved file content.' })
     expect(p.startsWith('Prefer feat.')).toBe(true)
     expect(p).not.toContain('Resolve the git merge conflicts')
     expect(p).toContain('Do not use tools')
+    // The parser needs sections whatever the custom text asks for.
+    expect(p.indexOf('this replaces anything above')).toBeGreaterThan(p.indexOf('complete resolved file'))
+    expect(p).toContain('`=== END ===`')
   })
 })

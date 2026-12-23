@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { join } from 'node:path'
+import { dirname, join, normalize } from 'node:path'
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, session, shell } from 'electron'
 import {
   DEFAULT_SETTINGS,
