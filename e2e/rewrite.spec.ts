@@ -36,7 +36,8 @@ test('reword a non-HEAD commit through the scripted interactive rebase (Electron
     env: { ...process.env, GITCLIENT_USER_DATA: join(work, 'ud') } as Record<string, string>
   })
   const page = await app.firstWindow()
-  const row = page.getByTestId('log-row').filter({ hasText: 'c2' })
+  // Exact subject match: a substring filter also hits rows whose short hash contains "c2".
+  const row = page.getByTestId('log-row').filter({ has: page.getByText('c2', { exact: true }) })
   await row.click({ button: 'right' })
   await page.getByText('Edit Commit Message…').click()
   const editor = page.getByTestId('message-dialog').locator('textarea')
