@@ -3,7 +3,8 @@ import { join, resolve } from 'node:path'
 import { describe, expect, it } from 'vitest'
 
 const root = resolve(__dirname, '../..')
-const read = (f: string) => readFileSync(join(root, f), 'utf8')
+// Windows checkouts may use CRLF.
+const read = (f: string) => readFileSync(join(root, f), 'utf8').replace(/\r\n/g, '\n')
 
 // The installers download these exact names from /releases/latest/download/.
 const LINUX = ['gitclient-linux-x64.deb', 'gitclient-linux-x64.AppImage', 'gitclient-linux-x64.tar.gz']

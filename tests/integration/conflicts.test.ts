@@ -269,6 +269,14 @@ describe('writes stay inside the repository', () => {
 
     await cf.acceptSide(runner, r, ['link'], 'theirs')
     expect((await cf.conflictState(runner, r)).files).toHaveLength(0)
+
+    // The link now points at a file that does not exist: marking it resolved keeps it.
+    git(r, 'rebase', '--abort')
+    expect(tryGit(r, 'rebase', 'main')).toBe(false)
+    rmSync(join(r, 'link'))
+    symlinkSync('mine.txt', join(r, 'link'))
+    await cf.markResolved(runner, r, ['link'])
+    expect(git(r, 'ls-files', '-s', 'link')).toMatch(/^120000 /)
   })
 
   it.skipIf(process.platform === 'win32')('refuses a path below a symlinked folder', async () => {
@@ -279,6 +287,20 @@ describe('writes stay inside the repository', () => {
     symlinkSync(elsewhere, join(r, 'dir'))
     await expect(cf.saveResolution(runner, r, 'dir/a.txt', 'x', 'utf8')).rejects.toThrow(/outside the repository/)
     expect(readFileSync(join(elsewhere, 'a.txt'), 'utf8')).toBe('precious\n')
+  })
+
+  it("refuses git's own files, directly or through a folder link", async () => {
+    const r = initRepo(join(root, 'git-dir'))
+    const config = readFileSync(join(r, '.git', 'config'), 'utf8')
+    for (const p of ['.git/config', '.GIT/config', '.git/hooks/pre-commit', 'sub/../.git/config']) {
+      mkdirSync(join(r, 'sub'), { recursive: true })
+      await expect(cf.saveResolution(runner, r, p, 'x', 'utf8'), p).rejects.toThrow()
+    }
+    if (process.platform !== 'win32') {
+      symlinkSync('.git', join(r, 'innocent'))
+      await expect(cf.saveResolution(runner, r, 'innocent/config', 'x', 'utf8')).rejects.toThrow(/belongs to git/)
+    }
+    expect(readFileSync(join(r, '.git', 'config'), 'utf8')).toBe(config)
   })
 
   it('refuses a path that leaves the repository', async () => {

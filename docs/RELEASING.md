@@ -49,7 +49,9 @@ A fork that publishes its own releases must change it in:
 - `package.json` (`homepage`, `repository.url`) — the source of truth; the app's update check reads it
 - `install.sh` (`DEFAULT_REPO`, header comments) — a test fails if it differs from `package.json`
 - `install.ps1` (`$DefaultRepo`, header comments) — same test
-- `README.md`, `docs/INSTALL.md` (install commands, links)
+- `README.md`, `docs/INSTALL.md`, `site/index.html`, `llms.txt` (install commands, links)
+
+`git grep phil288/git-client` lists every place.
 
 The workflows need no change: they use `${{ github.repository }}`. Without editing anything, the
 installers can also target another repository with `GITCLIENT_REPO=<owner>/<repo>`.

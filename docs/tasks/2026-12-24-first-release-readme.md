@@ -18,7 +18,7 @@ runs on `v*` tags, none was ever pushed, and it had never run. CI on `main` was 
 - `install.sh`: `grep -q` after a pipe replaced by `grep >/dev/null`. With `pipefail`, an early `grep -q`
   exit can kill the producer with SIGPIPE, which read as "FUSE 2 not found".
 - Symlink conflicts are offered as whole sides, like binaries, and saving a resolution refuses paths
-  that resolve outside the working tree.
+  that resolve outside the working tree or into `.git`. "Mark as resolved" keeps a dangling symlink.
 - `shell:openInFileManager` only accepts folders. The `shell:showInFolder` channel had no handler or
   caller and was removed; a test now compares the allowlist with the registered handlers.
 - `.deb`: added `libgbm1` and `libasound2`. electron-builder's defaults omit them, so on a system without a

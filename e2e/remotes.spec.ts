@@ -79,7 +79,9 @@ test('adds a remote with a connection test, edits it, switches protocol and remo
   await expect(card.getByTestId('remote-fetch-url')).toHaveText('https://github.com/owner/repo.git')
   expect(git(repo, 'config', 'remote.origin.url').trim()).toBe('https://github.com/owner/repo.git')
 
-  // Remove (confirmed).
+  // Remove (confirmed). Wait for the previous menu to be gone first: on CI the
+  // item once detached from the DOM in the middle of this click.
+  await expect(page.getByRole('menu')).toHaveCount(0)
   await card.getByTestId('remote-more').click()
   await page.getByTestId('remote-remove').click()
   await page.getByRole('button', { name: 'Remove Remote' }).click()
