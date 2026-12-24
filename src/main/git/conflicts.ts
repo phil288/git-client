@@ -1,6 +1,6 @@
 import { existsSync, readFileSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { lstat, realpath, writeFile } from 'node:fs/promises'
+import { dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { detectTextInfo, hasConflictMarkers, mergeTexts } from '@shared/merge3'
 import type { ConflictFile, ConflictState, ConflictType, ConflictVersions, MergePreview, SideAction, SideLabel } from '@shared/types'
 import { editorEnv } from './editors'
@@ -117,7 +117,10 @@ export async function conflictState(runner: GitRunner, root: string): Promise<Co
   for (const [path, s] of stages) {
     // Gitlinks (mode 160000) point at commits, not blobs.
     const blobSha = (x: StageInfo | undefined) => (x && x.mode !== '160000' ? x.sha : undefined)
-    const binary = (await isBinaryStage(runner, root, blobSha(s[2]))) || (await isBinaryStage(runner, root, blobSha(s[3])))
+    // A symlink's blob is its target path: merging it as text is meaningless, and
+    // saving would write through the link. Offer whole sides only, like a binary.
+    const symlink = s[2]?.mode === '120000' || s[3]?.mode === '120000'
+    const binary = symlink || (await isBinaryStage(runner, root, blobSha(s[2]))) || (await isBinaryStage(runner, root, blobSha(s[3])))
     const type = typeOf(s, binary)
     let markersResolved = false
     if (type === 'content' || type === 'add-add') {
@@ -222,9 +225,26 @@ export async function resolveDelete(runner: GitRunner, root: string, paths: stri
   for (const p of paths.map(checkPath)) await runner.run(['rm', '-q', '-f', '--', p], { cwd: root })
 }
 
+/**
+ * Absolute path of a repository file about to be written. Refuses anything that
+ * would land outside the working tree: `..`, a symlinked folder, or a symlink
+ * (writeFile follows it, and its target comes from the repository).
+ */
+async function writablePath(root: string, path: string): Promise<string> {
+  const abs = join(root, checkPath(path))
+  const rel = relative(await realpath(root), await realpath(dirname(abs)))
+  if (rel === '..' || rel.startsWith(`..${sep}`) || isAbsolute(rel)) throw new AppError(`Path is outside the repository: ${path}`, 'INVALID_ARGUMENT')
+  const st = await lstat(abs).catch((e: NodeJS.ErrnoException) => {
+    if (e.code === 'ENOENT') return null
+    throw e
+  })
+  if (st?.isSymbolicLink()) throw new AppError(`${path} is a symbolic link; accept one side instead.`, 'INVALID_ARGUMENT')
+  return abs
+}
+
 /** Write the merge editor result (original encoding) and stage it. */
 export async function saveResolution(runner: GitRunner, root: string, path: string, text: string, encoding: Encoding): Promise<void> {
-  await writeFile(join(root, checkPath(path)), encodeText(text, encoding))
+  await writeFile(await writablePath(root, path), encodeText(text, encoding))
   await runner.run(['add', '--', path], { cwd: root })
 }
 

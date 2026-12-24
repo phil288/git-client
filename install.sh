@@ -451,7 +451,9 @@ EOF
     local ldconfig=''
     if command -v ldconfig >/dev/null 2>&1; then ldconfig=ldconfig; elif [ -x /sbin/ldconfig ]; then ldconfig=/sbin/ldconfig; fi
     [ -n "$ldconfig" ] || return 0
-    if ! "$ldconfig" -p 2>/dev/null | grep -q 'libfuse\.so\.2'; then
+    # Not grep -q: it exits on the first match, and with pipefail ldconfig's SIGPIPE
+    # would then read as "not found".
+    if ! "$ldconfig" -p 2>/dev/null | grep 'libfuse\.so\.2' >/dev/null; then
       warn "FUSE 2 (libfuse.so.2) was not found; the AppImage needs it to start. Install it with your package manager:"
       warn "  Debian/Ubuntu 22.04: libfuse2 · Ubuntu 24.04+: libfuse2t64 · Fedora: fuse-libs · Arch: fuse2 · openSUSE: libfuse2"
     fi
@@ -546,7 +548,7 @@ EOF
   # ---------------------------------------------------------------------------
   uninstall() {
     local removed=0
-    if [ "$is_debian" = 1 ] && dpkg-query -W -f='${Status}' "$PKG" 2>/dev/null | grep -q 'install ok installed'; then
+    if [ "$is_debian" = 1 ] && dpkg-query -W -f='${Status}' "$PKG" 2>/dev/null | grep 'install ok installed' >/dev/null; then
       if [ "$mode" = user ] || [ "$mode" = appimage ]; then
         info "Note: the system package is installed too; run --uninstall without --$mode to remove it."
       else

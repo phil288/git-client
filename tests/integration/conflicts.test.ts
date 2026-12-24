@@ -1,4 +1,4 @@
-import { readFileSync, writeFileSync } from 'node:fs'
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from 'node:fs'
 import { join } from 'node:path'
 import { beforeAll, describe, expect, it } from 'vitest'
 import * as cf from '../../src/main/git/conflicts'
@@ -239,5 +239,52 @@ describe('conflict state and labels', () => {
     expect(await cf.getRerere(runner, r)).toBe(false)
     await cf.setRerere(runner, r, true)
     expect(await cf.getRerere(runner, r)).toBe(true)
+  })
+})
+
+describe('writes stay inside the repository', () => {
+  // Creating symlinks needs a privilege on Windows, and git checks them out as plain files there.
+  it.skipIf(process.platform === 'win32')('symlink conflict: offered as whole sides, never written through', async () => {
+    const outside = join(root, 'outside.txt')
+    writeFileSync(outside, 'precious\n')
+    const r = initRepo(join(root, 'symlink'))
+    const link = (target: string, message: string) => {
+      rmSync(join(r, 'link'), { force: true })
+      symlinkSync(target, join(r, 'link'))
+      git(r, 'add', 'link')
+      git(r, 'commit', '-q', '-m', message)
+    }
+    link('README.md', 'base')
+    git(r, 'checkout', '-q', '-b', 'mine')
+    link('mine.txt', 'mine')
+    git(r, 'checkout', '-q', 'main')
+    link('../outside.txt', 'upstream points outside')
+    git(r, 'checkout', '-q', 'mine')
+    expect(tryGit(r, 'rebase', 'main')).toBe(false)
+
+    expect((await cf.conflictState(runner, r)).files).toEqual([expect.objectContaining({ path: 'link', type: 'binary', binary: true })])
+    expect(await cf.autoResolve(runner, r)).toEqual({ resolved: [], remaining: [{ path: 'link', conflicts: 1 }] })
+    await expect(cf.saveResolution(runner, r, 'link', 'overwritten\n', 'utf8')).rejects.toThrow(/symbolic link/)
+    expect(readFileSync(outside, 'utf8')).toBe('precious\n')
+
+    await cf.acceptSide(runner, r, ['link'], 'theirs')
+    expect((await cf.conflictState(runner, r)).files).toHaveLength(0)
+  })
+
+  it.skipIf(process.platform === 'win32')('refuses a path below a symlinked folder', async () => {
+    const elsewhere = join(root, 'elsewhere')
+    mkdirSync(elsewhere)
+    writeFileSync(join(elsewhere, 'a.txt'), 'precious\n')
+    const r = initRepo(join(root, 'symlinked-folder'))
+    symlinkSync(elsewhere, join(r, 'dir'))
+    await expect(cf.saveResolution(runner, r, 'dir/a.txt', 'x', 'utf8')).rejects.toThrow(/outside the repository/)
+    expect(readFileSync(join(elsewhere, 'a.txt'), 'utf8')).toBe('precious\n')
+  })
+
+  it('refuses a path that leaves the repository', async () => {
+    const r = initRepo(join(root, 'traversal'))
+    writeFileSync(join(root, 'victim.txt'), 'precious\n')
+    await expect(cf.saveResolution(runner, r, '../victim.txt', 'x', 'utf8')).rejects.toThrow(/outside the repository/)
+    expect(readFileSync(join(root, 'victim.txt'), 'utf8')).toBe('precious\n')
   })
 })

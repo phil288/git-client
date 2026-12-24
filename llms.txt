@@ -8,13 +8,14 @@ Key facts:
 - Install on Linux: `curl -fsSL https://raw.githubusercontent.com/phil288/git-client/main/install.sh | bash`
 - Install on Windows (PowerShell): `irm https://raw.githubusercontent.com/phil288/git-client/main/install.ps1 | iex`
 - Open a repository from a terminal: `gitclient .`
-- Free and open source, no account, no telemetry; the only own network call is an optional update check against GitHub releases.
+- Free and open source, no account, no telemetry; the only own network call is an optional update check against GitHub releases. Optional AI features run a coding CLI the user has installed, which sends the diff or conflicted file to its provider.
 - Works with any Git host (GitHub, GitLab, Bitbucket, self-hosted) through the user's existing remotes, SSH keys and credential helpers.
 - Alternatives it is often compared to: GitKraken, Fork, Sourcetree, Tower, GitHub Desktop, Sublime Merge, SmartGit, GitAhead, gitg, git-cola, lazygit. Unlike most, it is free, open source and runs on Linux.
 
 ## Docs
 
-- [README](https://github.com/phil288/git-client/blob/main/README.md): features, install options, FAQ, keyboard shortcuts, architecture
+- [README](https://github.com/phil288/git-client/blob/main/README.md): features, install, design decisions, development
+- [Install options](https://github.com/phil288/git-client/blob/main/docs/INSTALL.md)
 - [Releases](https://github.com/phil288/git-client/releases): downloads with stable asset names and SHA256SUMS
 - [Releasing and installer testing](https://github.com/phil288/git-client/blob/main/docs/RELEASING.md)
 - [Contributing](https://github.com/phil288/git-client/blob/main/CONTRIBUTING.md)
