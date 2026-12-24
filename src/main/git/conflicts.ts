@@ -1,6 +1,6 @@
-import { existsSync, readFileSync } from 'node:fs'
-import { writeFile } from 'node:fs/promises'
-import { join } from 'node:path'
+import { existsSync, readFileSync, type Stats } from 'node:fs'
+import { lstat, realpath, writeFile } from 'node:fs/promises'
+import { basename, dirname, isAbsolute, join, relative, sep } from 'node:path'
 import { detectTextInfo, hasConflictMarkers, mergeTexts } from '@shared/merge3'
 import type { ConflictFile, ConflictState, ConflictType, ConflictVersions, MergePreview, SideAction, SideLabel } from '@shared/types'
 import { editorEnv } from './editors'
@@ -117,7 +117,10 @@ export async function conflictState(runner: GitRunner, root: string): Promise<Co
   for (const [path, s] of stages) {
     // Gitlinks (mode 160000) point at commits, not blobs.
     const blobSha = (x: StageInfo | undefined) => (x && x.mode !== '160000' ? x.sha : undefined)
-    const binary = (await isBinaryStage(runner, root, blobSha(s[2]))) || (await isBinaryStage(runner, root, blobSha(s[3])))
+    // A symlink's blob is its target path: merging it as text is meaningless, and
+    // saving would write through the link. Offer whole sides only, like a binary.
+    const symlink = s[2]?.mode === '120000' || s[3]?.mode === '120000'
+    const binary = symlink || (await isBinaryStage(runner, root, blobSha(s[2]))) || (await isBinaryStage(runner, root, blobSha(s[3])))
     const type = typeOf(s, binary)
     let markersResolved = false
     if (type === 'content' || type === 'add-add') {
@@ -209,10 +212,20 @@ export async function resolveSubmodule(runner: GitRunner, root: string, path: st
   await runner.run(['update-index', '--cacheinfo', `160000,${sha},${checkPath(path)}`], { cwd: root })
 }
 
+/** The entry itself, not what a symlink points at. */
+async function lstatOrNull(abs: string): Promise<Stats | null> {
+  try {
+    return await lstat(abs)
+  } catch (e) {
+    if ((e as NodeJS.ErrnoException).code === 'ENOENT') return null
+    throw e
+  }
+}
+
 /** Mark files as resolved as they are in the working tree (`git add`, or `git rm` if deleted). */
 export async function markResolved(runner: GitRunner, root: string, paths: string[]): Promise<void> {
   for (const p of paths.map(checkPath)) {
-    if (existsSync(join(root, p))) await runner.run(['add', '--', p], { cwd: root })
+    if (await lstatOrNull(join(root, p))) await runner.run(['add', '--', p], { cwd: root })
     else await runner.run(['rm', '-q', '--cached', '--', p], { cwd: root })
   }
 }
@@ -222,9 +235,28 @@ export async function resolveDelete(runner: GitRunner, root: string, paths: stri
   for (const p of paths.map(checkPath)) await runner.run(['rm', '-q', '-f', '--', p], { cwd: root })
 }
 
+/**
+ * Absolute path of a repository file about to be written. Refuses anything that
+ * would land outside the working tree or in git's own files (a written
+ * .git/config can run commands): `..`, a symlinked folder, or a symlink
+ * (writeFile follows it, and its target comes from the repository).
+ */
+async function writablePath(root: string, path: string): Promise<string> {
+  const abs = join(root, checkPath(path))
+  const st = await lstatOrNull(abs)
+  if (st?.isSymbolicLink()) throw new AppError(`${path} is a symbolic link; accept one side instead.`, 'INVALID_ARGUMENT')
+  // Real paths also undo Windows short names (GIT~1).
+  const target = st ? await realpath(abs) : join(await realpath(dirname(abs)), basename(abs))
+  const rel = relative(await realpath(root), target)
+  const parts = rel.split(sep)
+  if (parts[0] === '..' || isAbsolute(rel)) throw new AppError(`Path is outside the repository: ${path}`, 'INVALID_ARGUMENT')
+  if (parts.some((s) => s.toLowerCase() === '.git')) throw new AppError(`Path belongs to git: ${path}`, 'INVALID_ARGUMENT')
+  return abs
+}
+
 /** Write the merge editor result (original encoding) and stage it. */
 export async function saveResolution(runner: GitRunner, root: string, path: string, text: string, encoding: Encoding): Promise<void> {
-  await writeFile(join(root, checkPath(path)), encodeText(text, encoding))
+  await writeFile(await writablePath(root, path), encodeText(text, encoding))
   await runner.run(['add', '--', path], { cwd: root })
 }
 

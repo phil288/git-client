@@ -63,6 +63,11 @@ deb:
     - libatspi2.0-0 | libatspi2.0-0t64
     - libuuid1
     - libsecret-1-0
+    # Not in electron-builder's defaults: without them the app does not start on
+    # a system that never had a desktop. t64 first: on 24.04 plain libasound2 is
+    # virtual and apt could pick the OSS emulation.
+    - libgbm1
+    - libasound2t64 | libasound2
 
 win:
   artifactName: gitclient-windows-${arch}-setup.${ext}

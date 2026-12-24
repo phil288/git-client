@@ -1,6 +1,6 @@
 import { existsSync, statSync } from 'node:fs'
 import { homedir } from 'node:os'
-import { dirname, join, normalize } from 'node:path'
+import { join } from 'node:path'
 import { app, BrowserWindow, clipboard, dialog, nativeTheme, session, shell } from 'electron'
 import {
   DEFAULT_SETTINGS,
@@ -289,7 +289,10 @@ async function main(): Promise<void> {
   })
 
   handle('shell:openInFileManager', async (_e, path) => {
-    const err = await shell.openPath(assert.nonEmptyString(path, 'path'))
+    const dir = assert.nonEmptyString(path, 'path')
+    // openPath launches files with their default app; this channel is for folders only.
+    if (!existsSync(dir) || !statSync(dir).isDirectory()) throw new AppError(`Not a folder: ${dir}`, 'PATH_MISSING')
+    const err = await shell.openPath(dir)
     if (err) throw new AppError(err, 'UNKNOWN')
   })
   handle('shell:revealInFolder', async (_e, path) => {

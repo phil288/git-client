@@ -3,7 +3,9 @@
 ## Publishing a release
 
 1. Bump the version and tag it: `npm version 0.2.0` (commits `package.json` and creates `v0.2.0`).
-2. Push the commit and the tag: `git push --follow-tags`.
+   For the first release `package.json` already says `0.1.0`, so only tag: `git tag -a v0.1.0 -m "GitClient v0.1.0"`.
+2. Push the commit and the tag: `git push --follow-tags`. The tag is what starts the release; pushing
+   to `main` alone never publishes anything.
 3. `.github/workflows/release.yml` checks that the tag matches `package.json`, creates a draft release,
    builds Linux x64 (deb, AppImage, tar.gz), Windows x64 (NSIS) and — best effort — Linux arm64,
    uploads everything under the stable names above (plus electron-updater metadata), generates
@@ -38,3 +40,18 @@ one-liner again. Install Git with `winget install --id Git.Git -e` first, or ver
 
 Everything in the scripts can also be pointed at a mirror: `GITCLIENT_RELEASES_URL` accepts
 `file://` URLs, which is how `tests/integration/installScript.test.ts` tests `install.sh` offline.
+
+## Forking
+
+The repository slug (`phil288/git-client`) comes from the `repository` field of `package.json`.
+A fork that publishes its own releases must change it in:
+
+- `package.json` (`homepage`, `repository.url`) — the source of truth; the app's update check reads it
+- `install.sh` (`DEFAULT_REPO`, header comments) — a test fails if it differs from `package.json`
+- `install.ps1` (`$DefaultRepo`, header comments) — same test
+- `README.md`, `docs/INSTALL.md`, `site/index.html`, `llms.txt` (install commands, links)
+
+`git grep phil288/git-client` lists every place.
+
+The workflows need no change: they use `${{ github.repository }}`. Without editing anything, the
+installers can also target another repository with `GITCLIENT_REPO=<owner>/<repo>`.
